@@ -1,0 +1,101 @@
+name: Photo library
+
+# Builds the licensed photo library from Wikimedia Commons and publishes it as
+# a GitHub release (20-photo packs, a starter pack for the APK, catalog, credits).
+# Downloads are split across 8 parallel machines; they hand their results to the
+# final step through a temporary "staging-<tag>" release.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish to"
+        default: "v1"
+      test:
+        description: "Small test run (about 60 photos)"
+        type: boolean
+        default: false
+      total:
+        description: "Number of level photos"
+        default: "5000"
+      style:
+        description: "photo or painted (can be changed before downloads start by replacing style.txt in the staging release)"
+        default: "photo"
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ inputs.tag }}
+  STAGING: staging-${{ inputs.tag }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests pillow
+      - name: Search Commons and plan the downloads
+        run: |
+          ARGS="--out out --stage plan --total ${{ inputs.total }}"
+          if [ "${{ inputs.test }}" = "true" ]; then ARGS="$ARGS --test"; fi
+          if [ -n "${{ vars.PHOTOS_BASE_URL }}" ]; then ARGS="$ARGS --base-url ${{ vars.PHOTOS_BASE_URL }}"; fi
+          python tools/photos/build_photos.py $ARGS
+          echo "${{ inputs.style }}" > out/style.txt
+      - name: Stage the plan
+        run: |
+          gh release delete "$STAGING" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$STAGING" --target "$GITHUB_SHA" --prerelease --latest=false --title "Photo build staging" --notes "Temporary; deleted when the build finishes." out/plan.json out/style.txt
+          gh release edit "$STAGING" --draft=false
+
+  fetch:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests pillow opencv-contrib-python-headless
+      - name: Download and process this shard
+        run: |
+          mkdir -p out
+          gh release download "$STAGING" -p plan.json -p style.txt -D out -R "$GITHUB_REPOSITORY"
+          python tools/photos/build_photos.py --out out --stage fetch --shard ${{ matrix.shard }} --shards 8
+          tar -cf shard_${{ matrix.shard }}.tar -C out shard_${{ matrix.shard }}
+          gh release upload "$STAGING" shard_${{ matrix.shard }}.tar --clobber -R "$GITHUB_REPOSITORY"
+
+  assemble:
+    needs: [plan, fetch]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests pillow
+      - name: Assemble levels, packs, catalog and credits
+        run: |
+          mkdir -p out
+          gh release download "$STAGING" -p "shard_*.tar" -p plan.json -D out -R "$GITHUB_REPOSITORY"
+          for t in out/shard_*.tar; do tar -xf "$t" -C out && rm "$t"; done
+          python tools/photos/build_photos.py --out out --stage assemble
+          du -sh out/packs
+      - name: Publish release
+        run: |
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" --target "$GITHUB_SHA" --latest=false --title "Photo library $TAG" --notes "Licensed photos from Wikimedia Commons for Jigsaw Sort. See CREDITS.md for every photographer and licence." out/CREDITS.md out/packs/catalog.json out/packs/starter.zip
+          ls out/packs/pack_*.zip | xargs -n 40 gh release upload "$TAG" --clobber
+          gh release edit "$TAG" --draft=false
+          gh release delete "$STAGING" --yes --cleanup-tag || true
