@@ -67,7 +67,7 @@ SKIP_CLASS = re.compile(r"village|district|tehsil|taluk|mandal|block|constituenc
 SKIP_NAME = re.compile(r"cremation|burning|ghat of death|slaughter|prison|jail|cellular|massacre|"
                        r"war memorial|battle|bomb|nuclear|atomic|reactor", re.I)
 
-MAX_CITIES = 160
+MAX_CITIES = 120
 
 
 def log(*a):
@@ -161,40 +161,33 @@ def label(e: dict) -> str:
 
 
 def locate(items: list[dict]) -> None:
-    """Fill each item's 'city' and 'state' by walking 'located in' (P131) upward."""
-    cache: dict[str, dict] = {}
-
-    def need(ids):
-        miss = [i for i in ids if i not in cache]
-        if miss:
-            cache.update(entities(sorted(set(miss))))
-
-    need([it["qid"] for it in items])
-    frontier = {it["qid"]: [it["qid"]] for it in items}
-    chains: dict[str, list[str]] = {it["qid"]: [] for it in items}
-    for _depth in range(6):
-        nxt = []
-        for k, path in frontier.items():
-            parents = p131(cache.get(path[-1], {}))
-            if parents:
-                chains[k].append(parents[0])
-                nxt.append(parents[0])
-        need(nxt)
-        frontier = {k: [chains[k][-1]] for k in frontier if chains[k]}
-        frontier = {k: p for k, p in frontier.items() if fix_state(label(cache.get(p[-1], {}))) not in STATE_NAMES}
-        if not frontier:
-            break
+    """Fill each item's 'city' (first 'located in' place) and 'state' with SPARQL."""
+    states = " ".join('"%s"@en' % n for n in sorted(STATE_NAMES | set(STATE_FIX)))
+    parent: dict[str, list[str]] = {}
+    state: dict[str, str] = {}
+    ids = [it["qid"] for it in items]
+    for i in range(0, len(ids), 150):
+        vals = " ".join("wd:" + q for q in ids[i:i + 150])
+        for b in sparql(f"""SELECT ?item ?pl WHERE {{ VALUES ?item {{ {vals} }}
+  ?item wdt:P131 ?p. ?p rdfs:label ?pl. FILTER(LANG(?pl) = "en") }}"""):
+            parent.setdefault(qid(v(b, "item")), []).append(v(b, "pl"))
+        for b in sparql(f"""SELECT ?item ?al WHERE {{ VALUES ?item {{ {vals} }} VALUES ?al {{ {states} }}
+  ?item wdt:P131* ?a. ?a rdfs:label ?al. }}"""):
+            state.setdefault(qid(v(b, "item")), fix_state(v(b, "al")))
+        log(f"  located {min(i + 150, len(ids))}/{len(ids)}")
     for it in items:
-        names = [label(cache.get(c, {})) for c in chains[it["qid"]]]
-        st = next((fix_state(n) for n in names if fix_state(n) in STATE_NAMES), "")
+        st = state.get(it["qid"], "")
         city = ""
-        for n in names:
-            if not n or fix_state(n) in STATE_NAMES:
-                break
-            city = re.sub(r"\s+(district|tehsil|taluk|taluka|subdivision|block|mandal)$", "", n, flags=re.I)
-            if not re.search(r"ward|zone|division|circle", n, re.I):
-                break
+        for n in parent.get(it["qid"], []):
+            if fix_state(n) in STATE_NAMES or re.search(r"ward|zone|division|circle|constituency", n, re.I):
+                continue
+            city = re.sub(r"\s+(district|tehsil|taluk|taluka|subdivision|block|mandal|city district)$", "", n, flags=re.I)
+            break
+        if city.lower() == it["label"].lower():
+            city = ""
         it["state"], it["city"] = st, city
+    for it in items[:8]:
+        log(f"  e.g. {it['label']}: {it['city']}, {it['state']}  [{', '.join(it['classes'][:3])}] -> {it.get('group')}")
 
 
 def fix_state(s: str) -> str:
@@ -235,8 +228,8 @@ def plan(args) -> dict:
 
     items = discover(args.min_sitelinks)
     log(f"discovered {len(items)} Indian items with photos")
-    chosen: list[dict] = []
-    cities = 0
+    want = 25 if args.test else int(target / 1.6)
+    pools: dict[str, list[dict]] = {}
     seen_labels = set(existing_names)
     for it in items:
         g = group_of(it["classes"])
@@ -245,15 +238,22 @@ def plan(args) -> dict:
             continue
         if re.search(r"[^\x00-\x7f\u2013\u2019]", lab) or len(lab) > 40 or re.match(r"^Q\d+$", lab):
             continue
-        if g == "city":
-            if cities >= MAX_CITIES:
-                continue
-            cities += 1
-        it["group"] = g
         seen_labels.add(lab.lower())
-        chosen.append(it)
-        if len(chosen) >= (25 if args.test else int(target / 1.6)):
-            break
+        it["group"] = g
+        pools.setdefault(g, []).append(it)
+    log("pools: " + ", ".join(f"{g} {len(p)}" for g, p in pools.items()))
+    pools["city"] = pools.get("city", [])[:MAX_CITIES]
+    # Share of each kind of place, so cities don't crowd out temples, forts and nature.
+    weight = {"temple": 5, "royal": 3, "heritage": 4, "shrine": 3, "nature": 4, "city": 2}
+    chosen: list[dict] = []
+    idx = {g: 0 for g in pools}
+    while len(chosen) < want and any(idx[g] < len(pools[g]) for g in pools):
+        for g in sorted(pools, key=lambda x: -weight.get(x, 1)):
+            for _ in range(weight.get(g, 1)):
+                if idx[g] < len(pools[g]) and len(chosen) < want:
+                    chosen.append(pools[g][idx[g]])
+                    idx[g] += 1
+    cities = sum(1 for it in chosen if it["group"] == "city")
     log(f"chosen {len(chosen)} places ({cities} cities)")
     locate(chosen)
     chosen = [it for it in chosen if it["state"]]

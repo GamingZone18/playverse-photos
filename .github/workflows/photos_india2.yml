@@ -101,12 +101,12 @@ jobs:
           for k, n in enumerate(pick):
               im = Image.open(f"out/photos/{n}").convert("RGB").resize((150, 200))
               W.paste(im, ((k % 12) * 150, (k // 12) * 200))
-          W.save("out/packs/contact_sheet.jpg", quality=80)
+          if pick: W.save("out/packs/contact_sheet.jpg", quality=80)
           PY
       - name: Publish release
         run: |
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "$TAG" --target "$GITHUB_SHA" --latest=false --title "India photo set 2 ($TAG)" --notes "More licensed photos of Indian places from Wikimedia Commons, numbered from 5001. See CREDITS2.md." out/CREDITS2.md out/packs/catalog2.json out/packs/contact_sheet.jpg
+          gh release create "$TAG" --target "$GITHUB_SHA" --latest=false --title "India photo set 2 ($TAG)" --notes "More licensed photos of Indian places from Wikimedia Commons, numbered from 5001. See CREDITS2.md." out/CREDITS2.md out/packs/catalog2.json $(ls out/packs/contact_sheet.jpg 2>/dev/null)
           ls out/packs/pack_*.zip | xargs -n 40 gh release upload "$TAG" --clobber
           gh release edit "$TAG" --draft=false
           gh release delete "$STAGING" --yes --cleanup-tag || true
