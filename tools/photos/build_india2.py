@@ -214,6 +214,23 @@ def slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")[:48]
 
 
+def existing_qids(test: bool) -> set[str]:
+    """Wikidata items of the 174 places already in the game (same lookup as set 1)."""
+    out: set[str] = set()
+    for pid, name, loc, _typ, _alts in PLACES[: 20 if test else len(PLACES)]:
+        city = loc.split(",")[0]
+        q = bp.WIKI_OVERRIDE.get(pid, name if city.lower() in name.lower() else f"{name} {city}")
+        if not q:
+            continue
+        d = bp.api({"action": "query", "generator": "search", "gsrsearch": q, "gsrlimit": "2",
+                    "prop": "pageprops", "ppprop": "wikibase_item"}, bp.WIKI)
+        for pg in d.get("query", {}).get("pages", []):
+            k = pg.get("pageprops", {}).get("wikibase_item", "")
+            if k:
+                out.add(k)
+    return out
+
+
 def plan(args) -> dict:
     target = 60 if args.test else args.target
     per_place = 3
@@ -226,7 +243,9 @@ def plan(args) -> dict:
         existing_names |= {pl["n"].lower() for pl in c1.get("places", {}).values()}
     log(f"existing: {len(existing_names)} places, {len(old_files)} files")
 
-    items = discover(args.min_sitelinks)
+    old_qids = existing_qids(args.test)
+    log(f"existing place items: {len(old_qids)}")
+    items = [it for it in discover(args.min_sitelinks) if it["qid"] not in old_qids]
     log(f"discovered {len(items)} Indian items with photos")
     want = 25 if args.test else int(target / 1.6)
     pools: dict[str, list[dict]] = {}
