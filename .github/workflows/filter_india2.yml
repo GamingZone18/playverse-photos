@@ -1,0 +1,48 @@
+name: Clean India photo set 2
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release to clean"
+        default: "india2"
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ inputs.tag }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  clean:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests pillow
+      - name: Download, check against Commons, renumber
+        run: |
+          mkdir -p src out
+          gh release download "$TAG" -D src -R "$GITHUB_REPOSITORY"
+          python tools/photos/filter_india2.py --src src --out out
+          python - <<'PY'
+          import os
+          from PIL import Image
+          ps = sorted(os.listdir("out/photos"))
+          step = max(1, len(ps) // 120)
+          pick = ps[::step][:120]
+          W = Image.new("RGB", (12 * 150, ((len(pick) + 11) // 12) * 200), "white")
+          for k, n in enumerate(pick):
+              W.paste(Image.open(f"out/photos/{n}").convert("RGB").resize((150, 200)), ((k % 12) * 150, (k // 12) * 200))
+          W.save("out/packs/contact_sheet.jpg", quality=80)
+          PY
+      - name: Republish
+        run: |
+          gh release delete "$TAG" --yes --cleanup-tag
+          gh release create "$TAG" --target "$GITHUB_SHA" --latest=false --title "India photo set 2 ($TAG)" --notes "More licensed photos of Indian places from Wikimedia Commons, numbered from 5001. See CREDITS2.md." out/CREDITS2.md out/packs/catalog2.json out/packs/contact_sheet.jpg
+          ls out/packs/pack_*.zip | xargs -n 40 gh release upload "$TAG" --clobber
+          gh release edit "$TAG" --draft=false
