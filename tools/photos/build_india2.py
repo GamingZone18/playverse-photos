@@ -254,7 +254,7 @@ def plan(args) -> dict:
     log(f"existing place items: {len(old_qids)}")
     items = [it for it in discover(args.min_sitelinks) if it["qid"] not in old_qids]
     log(f"discovered {len(items)} Indian items with photos")
-    want = 25 if args.test else int(target * 0.95)
+    want = 25 if args.test else int(target * 2.1)
     pools: dict[str, list[dict]] = {}
     seen_labels = set(existing_names)
     for it in items:
