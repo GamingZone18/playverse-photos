@@ -1,0 +1,112 @@
+name: India photo set 2
+
+# Adds about 2,000 more Indian photos (numbered from 5001) as their own release,
+# so the first library (release v1) never changes. Same 8-machine layout as photos.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish to"
+        default: "india2"
+      test:
+        description: "Small test run (about 60 photos)"
+        type: boolean
+        default: false
+      target:
+        description: "Number of new India photos"
+        default: "2000"
+      min_sitelinks:
+        description: "Minimum Wikipedia language links for a place"
+        default: "8"
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ inputs.tag }}
+  STAGING: staging-${{ inputs.tag }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests pillow
+      - name: Find Indian places on Wikidata and plan the downloads
+        run: |
+          gh release download v1 -p catalog.json -D . -R "$GITHUB_REPOSITORY"
+          ARGS="--out out --stage plan --target ${{ inputs.target }} --min-sitelinks ${{ inputs.min_sitelinks }} --catalog1 catalog.json"
+          ARGS="$ARGS --base-url https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/"
+          if [ "${{ inputs.test }}" = "true" ]; then ARGS="$ARGS --test"; fi
+          python tools/photos/build_india2.py $ARGS
+      - name: Stage the plan
+        run: |
+          gh release delete "$STAGING" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$STAGING" --target "$GITHUB_SHA" --prerelease --latest=false --title "India set 2 staging" --notes "Temporary; deleted when the build finishes." out/plan.json
+          gh release edit "$STAGING" --draft=false
+
+  fetch:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests pillow
+      - name: Download and process this shard
+        run: |
+          mkdir -p out
+          gh release download "$STAGING" -p plan.json -D out -R "$GITHUB_REPOSITORY"
+          python tools/photos/build_india2.py --out out --stage fetch --shard ${{ matrix.shard }} --shards 8
+          tar -cf shard_${{ matrix.shard }}.tar -C out shard_${{ matrix.shard }}
+          gh release upload "$STAGING" shard_${{ matrix.shard }}.tar --clobber -R "$GITHUB_REPOSITORY"
+
+  assemble:
+    needs: [plan, fetch]
+    if: always() && needs.plan.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install requests pillow
+      - name: Assemble photos, packs, catalog and credits
+        run: |
+          mkdir -p out
+          gh release download "$STAGING" -p "shard_*.tar" -p plan.json -D out -R "$GITHUB_REPOSITORY"
+          for t in out/shard_*.tar; do tar -xf "$t" -C out && rm "$t"; done
+          python tools/photos/build_india2.py --out out --stage assemble
+          du -sh out/packs
+          # contact sheet for a visual check
+          python - <<'PY'
+          import os
+          from PIL import Image
+          ps = sorted(os.listdir("out/photos"))
+          step = max(1, len(ps) // 120)
+          pick = ps[::step][:120]
+          W = Image.new("RGB", (12 * 150, ((len(pick) + 11) // 12) * 200), "white")
+          for k, n in enumerate(pick):
+              im = Image.open(f"out/photos/{n}").convert("RGB").resize((150, 200))
+              W.paste(im, ((k % 12) * 150, (k // 12) * 200))
+          W.save("out/packs/contact_sheet.jpg", quality=80)
+          PY
+      - name: Publish release
+        run: |
+          gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$TAG" --target "$GITHUB_SHA" --latest=false --title "India photo set 2 ($TAG)" --notes "More licensed photos of Indian places from Wikimedia Commons, numbered from 5001. See CREDITS2.md." out/CREDITS2.md out/packs/catalog2.json out/packs/contact_sheet.jpg
+          ls out/packs/pack_*.zip | xargs -n 40 gh release upload "$TAG" --clobber
+          gh release edit "$TAG" --draft=false
+          gh release delete "$STAGING" --yes --cleanup-tag || true
