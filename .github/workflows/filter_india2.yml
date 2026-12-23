@@ -28,7 +28,7 @@ jobs:
         run: |
           mkdir -p src out
           gh release download "$TAG" -D src -R "$GITHUB_REPOSITORY"
-          python tools/photos/filter_india2.py --src src --out out
+          python tools/photos/filter_india2.py --src src --orig tools/photos/india2_original_catalog.json --out out
           python - <<'PY'
           import os
           from PIL import Image
@@ -42,7 +42,7 @@ jobs:
           PY
       - name: Republish
         run: |
-          gh release delete "$TAG" --yes --cleanup-tag
+          test -s out/packs/catalog2.json && gh release delete "$TAG" --yes --cleanup-tag
           gh release create "$TAG" --target "$GITHUB_SHA" --latest=false --title "India photo set 2 ($TAG)" --notes "More licensed photos of Indian places from Wikimedia Commons, numbered from 5001. See CREDITS2.md." out/CREDITS2.md out/packs/catalog2.json out/packs/contact_sheet.jpg
           ls out/packs/pack_*.zip | xargs -n 40 gh release upload "$TAG" --clobber
           gh release edit "$TAG" --draft=false
