@@ -26,7 +26,7 @@ from build_india2 import STATE_NAMES, START  # noqa: E402
 
 REJECT = re.compile(r"aircraft|airplane|aeroplane|airbus|boeing|airlines|\bATR\b|jallianwala|skeleton|skull|"
                     r"burial|grave|bones?\b|corpse|mummy|human remains|cemetery|food|cuisine|dish(es)?\b|snack|"
-                    r"sweets?\b|puri\b|chaat|golgappa|pani ?puri|meal|thali|recipe", re.I)
+                    r"sweets?\b|chaat|golgappa|pani ?puri|\bmeals?\b|\bthali\b|recipe", re.I)
 FOREIGN = re.compile(r"\b(england|scotland|wales|ireland|united kingdom|great britain|london|edinburgh|highland|rome|italy|"
                      r"italian|france|paris|louvre|germany|berlin|spain|madrid|portugal|lisbon|netherlands|belgium|austria|"
                      r"switzerland|poland|czech|hungary|greece|turkey|istanbul|egypt|korea|seoul|japan|tokyo|china|"
