@@ -17,7 +17,7 @@ on:
         default: "2000"
       min_sitelinks:
         description: "Minimum Wikipedia language links for a place"
-        default: "8"
+        default: "4"
 
 permissions:
   contents: write

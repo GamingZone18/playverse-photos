@@ -131,8 +131,15 @@ def urlfile(u: str) -> str:
     return urllib.parse.unquote(u.rsplit("/", 1)[-1]).replace("_", " ") if u else ""
 
 
+HARD_SKIP = re.compile(r"universit|college|school|institute|hospital|company|airport|railway station|"
+                       r"metro station|stadium|hotel|mall|office|court|prison|jail|embassy|ministry|power station|"
+                       r"factory|cinema|theatre company|business|bank\b", re.I)
+
+
 def group_of(classes: list[str]) -> str:
     cl = [c.lower() for c in classes]
+    if any(HARD_SKIP.search(c) for c in cl):
+        return ""
     if any(SKIP_CLASS.search(c) for c in cl) and not any(re.search(p, c) for p, g in CLASS_GROUPS[:5] for c in cl):
         return ""
     for pat, g in CLASS_GROUPS:
@@ -196,13 +203,13 @@ def fix_state(s: str) -> str:
 
 def make_fact(it: dict) -> str:
     d = (it.get("desc") or "").strip()
-    d = re.sub(r",?\s*India$", "", d).strip()
+    d = re.sub(r",\s*India$", "", d).strip()
     if d:
         d = d[0].upper() + d[1:]
         if not d.endswith("."):
             d += "."
     m = re.match(r"^[+-]?(\d{3,4})-", it.get("inc", "") or "")
-    if m and 300 <= int(m.group(1)) <= 2015:
+    if m and 300 <= int(m.group(1)) <= 2015 and it.get("group") != "city":
         y = int(m.group(1))
         d += f" It dates from {y}." if y >= 1500 else f" It dates from around {y}."
     if not d:
@@ -247,7 +254,7 @@ def plan(args) -> dict:
     log(f"existing place items: {len(old_qids)}")
     items = [it for it in discover(args.min_sitelinks) if it["qid"] not in old_qids]
     log(f"discovered {len(items)} Indian items with photos")
-    want = 25 if args.test else int(target / 1.6)
+    want = 25 if args.test else int(target * 0.95)
     pools: dict[str, list[dict]] = {}
     seen_labels = set(existing_names)
     for it in items:
@@ -284,8 +291,16 @@ def plan(args) -> dict:
         ids = bp.file_ids(names)
         bp.ICONIC.update(ids)
         it["lead_ids"] = ids[:]
-        for flt in (f"incategory:{bp.FP}", f"incategory:{bp.QI}", "filew:>2999"):
-            for i in bp.search(f"haswbstatement:P180={it['qid']} {flt} filetype:bitmap", per_place * 3):
+        # Only curated photos: the place's own Wikidata image, then Commons featured
+        # and quality-rated photos that depict it or carry its name.
+        core = re.split(r",|\(", it["label"])[0].strip()
+        queries = [f"haswbstatement:P180={it['qid']} incategory:{bp.FP} filetype:bitmap",
+                   f"haswbstatement:P180={it['qid']} incategory:{bp.QI} filetype:bitmap"]
+        if len(core) >= 6:
+            queries += [f'intitle:"{core}" incategory:{bp.FP} filetype:bitmap',
+                        f'intitle:"{core}" incategory:{bp.QI} filetype:bitmap']
+        for qq in queries:
+            for i in bp.search(qq, per_place * 2):
                 if i not in ids:
                     ids.append(i)
             if len(ids) >= per_place * 3:
@@ -407,7 +422,7 @@ def main() -> None:
     ap.add_argument("--shard", type=int, default=0)
     ap.add_argument("--shards", type=int, default=1)
     ap.add_argument("--target", type=int, default=2000)
-    ap.add_argument("--min-sitelinks", type=int, default=8)
+    ap.add_argument("--min-sitelinks", type=int, default=4)
     ap.add_argument("--catalog1", default="catalog.json")
     ap.add_argument("--base-url", default="https://github.com/GamingZone18/playverse-photos/releases/download/india2/")
     ap.add_argument("--test", action="store_true")
